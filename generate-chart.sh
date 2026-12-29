@@ -212,8 +212,23 @@ fi
 log_step 'PHP 命令执行成功，开始从 HTML 输出中提取 SVG'
 
 # 只保留第一个完整的 SVG 元素，丢弃 PHP 输出中的 HTML 文档结构和其他内容。
+# 若根元素没有 SVG 命名空间，则补上标准 xmlns，确保独立 SVG 文件可正确渲染。
 if ! awk '
-  BEGIN { in_svg = 0; found = 0; complete = 0 }
+  function tag_end(text, i, quote, char) {
+    quote = ""
+    for (i = 1; i <= length(text); i++) {
+      char = substr(text, i, 1)
+      if (quote != "") {
+        if (char == quote) quote = ""
+      } else if (char == "\"" || char == "\047") {
+        quote = char
+      } else if (char == ">") {
+        return i
+      }
+    }
+    return 0
+  }
+  BEGIN { in_svg = 0; found = 0; complete = 0; svg = "" }
   {
     line = $0
     lower_line = tolower(line)
@@ -225,11 +240,22 @@ if ! awk '
       lower_line = tolower(line)
     }
     if (match(lower_line, /<\/svg[[:space:]]*>/)) {
-      print substr(line, 1, RSTART + RLENGTH - 1)
+      fragment = substr(line, 1, RSTART + RLENGTH - 1)
+      if (svg == "") svg = fragment
+      else svg = svg "\n" fragment
       complete = 1
+      opening_end = tag_end(svg)
+      if (opening_end == 0) exit
+      opening_tag = substr(svg, 1, opening_end)
+      if (!match(opening_tag, /[[:space:]]xmlns[[:space:]]*=/)) {
+        svg = substr(svg, 1, opening_end - 1) \
+          " xmlns=\"http://www.w3.org/2000/svg\"" substr(svg, opening_end)
+      }
+      printf "%s\n", svg
       exit
     }
-    print line
+    if (svg == "") svg = line
+    else svg = svg "\n" line
   }
   END { if (!found || !complete) exit 1 }
 ' "$output_file" > "$svg_file"; then
