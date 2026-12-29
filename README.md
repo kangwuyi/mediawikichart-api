@@ -31,6 +31,22 @@ MEDIAWIKI_DIR=/path/to/mediawiki ./generate-chart.sh
 
 目录配置的优先级为：命令行参数、`MEDIAWIKI_DIR` 环境变量、默认目录。无论 MediaWiki 安装目录在哪里，输出文件都位于脚本所在目录。
 
+## 定时调度
+
+编辑当前运行用户的 crontab：
+
+```bash
+crontab -e
+```
+
+添加以下任务，使脚本每天凌晨 5 点运行一次：
+
+```cron
+0 5 * * * /home/kangwuyi/mediawikichart-api/generate-chart.sh /var/www/html/mediawiki >/dev/null 2>&1
+```
+
+`0 5 * * *` 表示每天 05:00，时间按服务器本地时区计算。此示例将终端输出交给 cron 丢弃；脚本错误仍会写入 `error/error-YYYY-MM-DD.log`。请确保 crontab 所属用户可执行脚本、写入项目目录，并且 cron 环境能够找到 PHP 和 Git。由于脚本会执行 `git push`，还需为该用户配置可非交互使用的 Git 凭据（例如 SSH key）。
+
 ## 生成和备份行为
 
 脚本在 MediaWiki 根目录执行 `php maintenance/run.php eval.php`，以单行 here-string 通过标准输入提交 PHP 代码（与已验证可用的命令保持一致），解析 `{{#contribheatmap: user=kangkk | year=<系统当前年份> }}`，并将返回的 HTML 片段放入包含 `DOCTYPE`、`html`、`head` 和 `body` 的基础 HTML 文档中。年份在每次运行时通过系统日期动态获取。
