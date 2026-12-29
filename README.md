@@ -61,7 +61,9 @@ PHP 命令失败时，现有 `chart.html` 保持不变。脚本也会检查 Medi
 
 ## Git 提交和推送
 
-成功生成并覆盖 `chart.html`、完成旧备份清理后，脚本会在脚本所在项目目录执行 `git add .`。若有已暂存变更，则以运行时的本地时间 `YYYY-MM-DD HH:MM` 作为提交信息执行 `git commit -m`；若没有变更，则跳过空提交。随后执行 `git push`，推送到当前分支配置的上游。Git 操作失败会使脚本报错退出，并记录错误日志。
+生成图表前，脚本先在项目目录执行 `git pull --no-edit --no-rebase`。若拉取产生未解决的 merge 冲突，脚本会将当前 `HEAD` 强制推送到 `origin/push-error`（远程分支不存在时自动创建），然后中止本地 merge 并停止本次运行；解决冲突后可重新执行脚本。若 `git pull` 因网络、认证等原因失败但没有未解决冲突，脚本会报错停止，不会改写 `push-error`。
+
+成功生成并覆盖 `chart.html`、完成旧备份清理后，脚本会在脚本所在项目目录执行 `git add .`。若有已暂存变更，则以运行时的本地时间 `YYYY-MM-DD HH:MM` 作为提交信息执行 `git commit -m`；若没有变更，则跳过空提交。随后执行 `git push origin main`。Git 操作失败会使脚本报错退出，并记录错误日志。
 
 ## 执行进度
 

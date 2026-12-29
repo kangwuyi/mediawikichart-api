@@ -39,6 +39,7 @@ trap handle_unexpected_error ERR
 output_file=''
 html_file=''
 backup_temp=''
+git_output_file=''
 cleanup() {
   local exit_status=$?
   local wait_status
@@ -53,6 +54,9 @@ cleanup() {
   fi
   if [[ -n "$backup_temp" ]]; then
     rm -f -- "$backup_temp" || exit_status=$?
+  fi
+  if [[ -n "$git_output_file" ]]; then
+    rm -f -- "$git_output_file" || exit_status=$?
   fi
 
   log_step '脚本退出，临时文件清理完成'
@@ -100,6 +104,81 @@ if ! command -v php >/dev/null 2>&1; then
   exit 1
 fi
 log_step "PHP CLI 路径：$(command -v php)"
+
+# 在生成新文件前先同步当前分支，避免 chart.html 的本地改动妨碍 git pull。
+log_step '检查 Git CLI'
+if ! command -v git >/dev/null 2>&1; then
+  printf 'Git CLI is required but was not found in PATH.\n' >&2
+  exit 1
+fi
+if ! git -C "$script_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  printf 'Project directory is not a Git working tree: %s\n' "$script_dir" >&2
+  exit 1
+fi
+
+git_output_file="$(mktemp)"
+log_step "在项目目录执行 git pull --no-edit --no-rebase：${script_dir}"
+if git -C "$script_dir" pull --no-edit --no-rebase > "$git_output_file" 2>&1; then
+  if [[ -s "$git_output_file" ]]; then
+    cat -- "$git_output_file" >&4
+  fi
+  log_step 'git pull 完成'
+else
+  pull_status=$?
+  if [[ -s "$git_output_file" ]]; then
+    cat -- "$git_output_file" >&2
+  fi
+  unmerged_paths="$(git -C "$script_dir" ls-files --unmerged)"
+
+  if [[ -z "$unmerged_paths" ]]; then
+    printf 'git pull failed without unresolved merge conflicts; stopping chart generation.\n' >&2
+    exit "$pull_status"
+  fi
+
+  log_step '检测到未解决的合并冲突，准备将当前 HEAD 强制推送到 origin/push-error'
+  push_status=0
+  : > "$git_output_file"
+  if git -C "$script_dir" push --force origin HEAD:refs/heads/push-error > "$git_output_file" 2>&1; then
+    if [[ -s "$git_output_file" ]]; then
+      cat -- "$git_output_file" >&4
+    fi
+    log_step '当前 HEAD 已强制推送到 origin/push-error'
+  else
+    push_status=$?
+    if [[ -s "$git_output_file" ]]; then
+      cat -- "$git_output_file" >&2
+    fi
+    printf 'Failed to force-push current HEAD to origin/push-error.\n' >&2
+  fi
+
+  git_dir="$(git -C "$script_dir" rev-parse --absolute-git-dir)"
+  if [[ -d "${git_dir}/rebase-merge" || -d "${git_dir}/rebase-apply" ]]; then
+    log_step '中止发生冲突的 Git rebase'
+    if git -C "$script_dir" rebase --abort; then
+      log_step 'Git rebase 已中止'
+    else
+      abort_status=$?
+      printf 'Failed to abort the conflicted Git rebase.\n' >&2
+      exit "$abort_status"
+    fi
+  else
+    log_step '中止发生冲突的 Git merge'
+    if git -C "$script_dir" merge --abort; then
+      log_step 'Git merge 已中止'
+    else
+      abort_status=$?
+      printf 'Failed to abort the conflicted Git merge.\n' >&2
+      exit "$abort_status"
+    fi
+  fi
+
+  if (( push_status != 0 )); then
+    exit "$push_status"
+  fi
+
+  printf 'Merge conflict saved to origin/push-error; resolve it before rerunning the script.\n' >&2
+  exit "$pull_status"
+fi
 
 # 图表年份取脚本执行时系统日期的年份，并插入传给 eval.php 的单行 PHP 代码。
 current_year="$(date '+%Y')"
@@ -194,5 +273,15 @@ fi
 
 # 推送当前分支及其配置的上游；失败时由错误处理记录并返回非零状态。
 log_step '执行 git push'
-git -C "$script_dir" push origin main
+if git -C "$script_dir" push origin main > "$git_output_file" 2>&1; then
+  if [[ -s "$git_output_file" ]]; then
+    cat -- "$git_output_file" >&4
+  fi
+else
+  push_status=$?
+  if [[ -s "$git_output_file" ]]; then
+    cat -- "$git_output_file" >&2
+  fi
+  exit "$push_status"
+fi
 log_step "执行完成；生成文件：${chart_file}"
