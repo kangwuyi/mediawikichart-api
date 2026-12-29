@@ -101,6 +101,11 @@ if ! command -v php >/dev/null 2>&1; then
 fi
 log_step "PHP CLI 路径：$(command -v php)"
 
+# 图表年份取脚本执行时系统日期的年份，并插入传给 eval.php 的单行 PHP 代码。
+current_year="$(date '+%Y')"
+log_step "图表年份：${current_year}"
+php_code="use MediaWiki\\MediaWikiServices; use MediaWiki\\Title\\Title; use MediaWiki\\Parser\\ParserOptions; echo MediaWikiServices::getInstance()->getParser()->parse(\"{{#contribheatmap: user=kangkk | year=${current_year} }}\", Title::newMainPage(), ParserOptions::newFromAnon())->getContentHolderText();"
+
 # PHP 输出和最终 HTML 都先写入临时文件；退出时清理未完成的临时文件。
 # 临时 HTML 位于输出目录，保证最终 mv 在同一文件系统内完成原子替换。
 log_step '创建 PHP 输出和 HTML 临时文件'
@@ -117,7 +122,7 @@ if (
   cd -- "$mediawiki_dir"
   log_step "已进入目录：$(pwd)"
   log_step '执行 MediaWiki PHP 解析命令'
-  php maintenance/run.php eval.php <<< 'use MediaWiki\MediaWikiServices; use MediaWiki\Title\Title; use MediaWiki\Parser\ParserOptions; echo MediaWikiServices::getInstance()->getParser()->parse("{{#contribheatmap: user=kangkk | year=2026 }}", Title::newMainPage(), ParserOptions::newFromAnon())->getContentHolderText();'
+  php maintenance/run.php eval.php <<< "$php_code"
 ) > "$output_file"; then
   :
 else
