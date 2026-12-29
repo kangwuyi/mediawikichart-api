@@ -14,7 +14,13 @@ fi
 error_log="${error_dir}/error-$(date '+%Y-%m-%d').log"
 exec 3>&2
 exec 2> >(tee -a -- "$error_log" >&3)
+exec 4>&1
 log_writer_pid=$!
+
+# 进度信息始终写到启动脚本时的终端，即使 PHP 标准输出正在写入临时文件。
+log_step() {
+  printf '[%s] [INFO] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >&4
+}
 
 # 记录未被显式处理的命令失败及其行号；错误详情本身也会通过标准错误进入日志。
 handle_unexpected_error() {
@@ -49,6 +55,8 @@ cleanup() {
     rm -f -- "$backup_temp" || exit_status=$?
   fi
 
+  log_step '脚本退出，临时文件清理完成'
+
   # 先将标准错误切回原始终端，关闭 tee 的输入管道，再等待其退出。
   exec 2>&3
   if wait "$log_writer_pid"; then
@@ -63,6 +71,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+log_step "脚本启动；启动时当前目录：$(pwd)"
+log_step "脚本所在目录：${script_dir}"
+
 # 只接受一个可选的 MediaWiki 根目录参数，避免路径参数被误解。
 if (( $# > 1 )); then
   printf 'Usage: %s [MEDIAWIKI_DIR]\n' "$0" >&2
@@ -72,27 +83,39 @@ fi
 # 输出固定在脚本所在目录；MediaWiki 根目录按“命令行参数、环境变量、默认值”顺序确定。
 mediawiki_dir="${1:-${MEDIAWIKI_DIR:-/var/www/html/mediawiki}}"
 chart_file="${script_dir}/chart.html"
+log_step "MediaWiki 目录：${mediawiki_dir}"
+log_step "chart.html 输出路径：${chart_file}"
 
 # 在运行 PHP 前检查 MediaWiki 入口和 PHP CLI，尽早报告环境配置错误。
+log_step "检查 MediaWiki 维护入口"
 if [[ ! -f "${mediawiki_dir}/maintenance/run.php" ]]; then
   printf 'MediaWiki entry point not found: %s/maintenance/run.php\n' "$mediawiki_dir" >&2
   exit 1
 fi
+log_step 'MediaWiki 维护入口检查通过'
 
+log_step '检查 PHP CLI'
 if ! command -v php >/dev/null 2>&1; then
   printf 'PHP CLI is required but was not found in PATH.\n' >&2
   exit 1
 fi
+log_step "PHP CLI 路径：$(command -v php)"
 
 # PHP 输出和最终 HTML 都先写入临时文件；退出时清理未完成的临时文件。
 # 临时 HTML 位于输出目录，保证最终 mv 在同一文件系统内完成原子替换。
+log_step '创建 PHP 输出和 HTML 临时文件'
 output_file="$(mktemp)"
 html_file="$(mktemp "${script_dir}/.chart.html.XXXXXX")"
+log_step "PHP 输出临时文件：${output_file}"
+log_step "HTML 临时文件：${html_file}"
 
 # MediaWiki 的 eval.php 从标准输入读取 PHP 代码，因此在 MediaWiki 根目录运行并通过 heredoc 传入代码。
 # 若 PHP 命令失败，不改动现有 chart.html，也不创建其备份。
 if (
+  log_step "准备进入 MediaWiki 目录：${mediawiki_dir}"
   cd -- "$mediawiki_dir"
+  log_step "已进入目录：$(pwd)"
+  log_step '执行 MediaWiki PHP 解析命令'
   php maintenance/run.php eval.php <<'PHP'
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Title\Title;
@@ -114,8 +137,10 @@ else
   printf 'Failed to generate chart; leaving %s unchanged.\n' "$chart_file" >&2
   exit "$status"
 fi
+log_step 'PHP 命令执行成功，已获取图表 HTML'
 
 # 将解析器返回的 HTML 片段放入完整的 HTML 文档结构中。
+log_step '将图表 HTML 片段写入基础 DOM 结构'
 {
   cat <<'HTML'
 <!doctype html>
@@ -136,20 +161,29 @@ HTML
 </html>
 HTML
 } > "$html_file"
+log_step '基础 HTML 文档已生成'
 
 # 仅在已有 chart.html 时备份。先复制到临时文件，再重命名为带时间戳的备份，
 # 避免复制中断时留下看似有效的备份文件。
 if [[ -f "$chart_file" ]]; then
+  log_step "备份现有文件：${chart_file}"
   backup_temp="$(mktemp "${script_dir}/.chart-backup.XXXXXX")"
   cp -p -- "$chart_file" "$backup_temp"
   backup_file="${script_dir}/chart.html.backup-$(date '+%Y%m%d-%H%M%S')-${backup_temp##*.}.bak"
   mv -- "$backup_temp" "$backup_file"
   backup_temp=''
+  log_step "原文件备份完成：${backup_file}"
+else
+  log_step '未发现现有 chart.html，跳过备份'
 fi
 
 # 新文件已经完整生成且旧文件（若存在）已备份后，才覆盖正式输出。
+log_step "覆盖目标文件：${chart_file}"
 mv -f -- "$html_file" "$chart_file"
+log_step 'chart.html 覆盖完成'
 
 # 只清理由本脚本命名的备份；保留最近 7 天（10080 分钟）内的文件。
+log_step '清理超过 7 天的旧备份'
 find "$script_dir" -maxdepth 1 -type f \
   -name 'chart.html.backup-*.bak' -mmin +10080 -delete
+log_step "执行完成；生成文件：${chart_file}"
