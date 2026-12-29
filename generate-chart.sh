@@ -179,4 +179,20 @@ log_step 'chart.html 覆盖完成'
 log_step '清理超过 7 天的旧备份'
 find "$script_dir" -maxdepth 1 -type f \
   -name 'chart.html.backup-*.bak' -mmin +10080 -delete
+
+# 在项目目录中暂存全部变更；仅当确有待提交内容时创建日期提交。
+commit_date="$(date '+%Y-%m-%d')"
+log_step "在项目目录执行 git add .：${script_dir}"
+git -C "$script_dir" add .
+
+if git -C "$script_dir" diff --cached --quiet; then
+  log_step '没有待提交变更，跳过 git commit'
+else
+  log_step "执行 git commit -m \"${commit_date}\""
+  git -C "$script_dir" commit -m "$commit_date"
+fi
+
+# 推送当前分支及其配置的上游；失败时由错误处理记录并返回非零状态。
+log_step '执行 git push'
+git -C "$script_dir" push
 log_step "执行完成；生成文件：${chart_file}"
