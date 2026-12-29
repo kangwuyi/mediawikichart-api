@@ -1,0 +1,44 @@
+# MediaWiki Chart Generator
+
+`generate-chart.sh` 通过 MediaWiki 的维护脚本生成贡献热力图，并将解析结果写入脚本所在目录的 `chart.html`。
+
+## 环境要求
+
+- Bash
+- PHP CLI
+- 可访问的 MediaWiki 安装目录，其中包含 `maintenance/run.php`
+- 运行脚本的用户对脚本所在目录具有写权限
+
+## 使用方法
+
+使用默认 MediaWiki 目录 `/var/www/html/mediawiki`：
+
+```bash
+./generate-chart.sh
+```
+
+通过参数指定 MediaWiki 根目录：
+
+```bash
+./generate-chart.sh /path/to/mediawiki
+```
+
+也可以通过 `MEDIAWIKI_DIR` 环境变量指定目录：
+
+```bash
+MEDIAWIKI_DIR=/path/to/mediawiki ./generate-chart.sh
+```
+
+目录配置的优先级为：命令行参数、`MEDIAWIKI_DIR` 环境变量、默认目录。无论 MediaWiki 安装目录在哪里，输出文件都位于脚本所在目录。
+
+## 生成和备份行为
+
+脚本在 MediaWiki 根目录执行 `php maintenance/run.php eval.php`，通过标准输入提交 PHP 代码，解析 `{{#contribheatmap: user=kangkk | year=2026 }}`，并将返回的 HTML 片段放入包含 `DOCTYPE`、`html`、`head` 和 `body` 的基础 HTML 文档中。
+
+PHP 命令成功后，脚本才会更新 `chart.html`：
+
+1. 若 `chart.html` 已存在，先保留其权限和时间等属性，创建同目录备份，命名格式为 `chart.html.backup-YYYYMMDD-HHMMSS-随机标识.bak`。
+2. 将生成的新 HTML 原子替换为 `chart.html`。
+3. 删除超过 7 天（10080 分钟）的、符合上述命名格式的备份。
+
+PHP 命令失败时，现有 `chart.html` 保持不变。脚本也会检查 MediaWiki 入口和 PHP CLI；检查失败会输出错误并退出。
