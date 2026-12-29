@@ -194,5 +194,5 @@ fi
 
 # 推送当前分支及其配置的上游；失败时由错误处理记录并返回非零状态。
 log_step '执行 git push'
-git -C "$script_dir" push
+git -C "$script_dir" push origin main
 log_step "执行完成；生成文件：${chart_file}"
