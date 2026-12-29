@@ -37,7 +37,7 @@ trap handle_unexpected_error ERR
 
 # 在所有退出路径上清理临时文件，并等待 tee 刷新日志，确保调用方退出后日志可读。
 output_file=''
-html_file=''
+svg_file=''
 backup_temp=''
 git_output_file=''
 cleanup() {
@@ -49,8 +49,8 @@ cleanup() {
   if [[ -n "$output_file" ]]; then
     rm -f -- "$output_file" || exit_status=$?
   fi
-  if [[ -n "$html_file" ]]; then
-    rm -f -- "$html_file" || exit_status=$?
+  if [[ -n "$svg_file" ]]; then
+    rm -f -- "$svg_file" || exit_status=$?
   fi
   if [[ -n "$backup_temp" ]]; then
     rm -f -- "$backup_temp" || exit_status=$?
@@ -86,9 +86,9 @@ fi
 
 # 输出固定在脚本所在目录；MediaWiki 根目录按“命令行参数、环境变量、默认值”顺序确定。
 mediawiki_dir="${1:-${MEDIAWIKI_DIR:-/var/www/html/mediawiki}}"
-chart_file="${script_dir}/chart.html"
+chart_file="${script_dir}/chart.svg"
 log_step "MediaWiki 目录：${mediawiki_dir}"
-log_step "chart.html 输出路径：${chart_file}"
+log_step "chart.svg 输出路径：${chart_file}"
 
 # 在运行 PHP 前检查 MediaWiki 入口和 PHP CLI，尽早报告环境配置错误。
 log_step "检查 MediaWiki 维护入口"
@@ -105,7 +105,7 @@ if ! command -v php >/dev/null 2>&1; then
 fi
 log_step "PHP CLI 路径：$(command -v php)"
 
-# 在生成新文件前先同步当前分支，避免 chart.html 的本地改动妨碍 git pull。
+# 在生成新文件前先同步当前分支，避免 chart.svg 的本地改动妨碍 git pull。
 log_step '检查 Git CLI'
 if ! command -v git >/dev/null 2>&1; then
   printf 'Git CLI is required but was not found in PATH.\n' >&2
@@ -185,17 +185,17 @@ current_year="$(date '+%Y')"
 log_step "图表年份：${current_year}"
 php_code="use MediaWiki\\MediaWikiServices; use MediaWiki\\Title\\Title; use MediaWiki\\Parser\\ParserOptions; echo MediaWikiServices::getInstance()->getParser()->parse(\"{{#contribheatmap: user=kangkk | year=${current_year} }}\", Title::newMainPage(), ParserOptions::newFromAnon())->getContentHolderText();"
 
-# PHP 输出和最终 HTML 都先写入临时文件；退出时清理未完成的临时文件。
-# 临时 HTML 位于输出目录，保证最终 mv 在同一文件系统内完成原子替换。
-log_step '创建 PHP 输出和 HTML 临时文件'
+# PHP 输出和最终 SVG 都先写入临时文件；退出时清理未完成的临时文件。
+# 临时 SVG 位于输出目录，保证最终 mv 在同一文件系统内完成原子替换。
+log_step '创建 PHP 输出和 SVG 临时文件'
 output_file="$(mktemp)"
-html_file="$(mktemp "${script_dir}/.chart.html.XXXXXX")"
+svg_file="$(mktemp "${script_dir}/.chart.svg.XXXXXX")"
 log_step "PHP 输出临时文件：${output_file}"
-log_step "HTML 临时文件：${html_file}"
+log_step "SVG 临时文件：${svg_file}"
 
 # MediaWiki 的 eval.php 从标准输入读取 PHP 代码。保持已验证可用的单行 here-string，
 # 使 use 声明与后续调用在同一段输入中执行。
-# 若 PHP 命令失败，不改动现有 chart.html，也不创建其备份。
+# 若 PHP 命令失败，不改动现有 chart.svg，也不创建其备份。
 if (
   log_step "准备进入 MediaWiki 目录：${mediawiki_dir}"
   cd -- "$mediawiki_dir"
@@ -209,55 +209,58 @@ else
   printf 'Failed to generate chart; leaving %s unchanged.\n' "$chart_file" >&2
   exit "$status"
 fi
-log_step 'PHP 命令执行成功，已获取图表 HTML'
+log_step 'PHP 命令执行成功，开始从 HTML 输出中提取 SVG'
 
-# 将解析器返回的 HTML 片段放入完整的 HTML 文档结构中。
-log_step '将图表 HTML 片段写入基础 DOM 结构'
-{
-  cat <<'HTML'
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Contribution chart</title>
-  <link rel="stylesheet" href="https://365.kangwuyi.com/assets/libs/modern-normalize.min.css" />
-</head>
-<body>
-<main>
-HTML
-  cat -- "$output_file"
-  cat <<'HTML'
-</main>
-</body>
-</html>
-HTML
-} > "$html_file"
-log_step '基础 HTML 文档已生成'
+# 只保留第一个完整的 SVG 元素，丢弃 PHP 输出中的 HTML 文档结构和其他内容。
+if ! awk '
+  BEGIN { in_svg = 0; found = 0; complete = 0 }
+  {
+    line = $0
+    lower_line = tolower(line)
+    if (!in_svg) {
+      if (!match(lower_line, /<svg([[:space:]>])/)) next
+      in_svg = 1
+      found = 1
+      line = substr(line, RSTART)
+      lower_line = tolower(line)
+    }
+    if (match(lower_line, /<\/svg[[:space:]]*>/)) {
+      print substr(line, 1, RSTART + RLENGTH - 1)
+      complete = 1
+      exit
+    }
+    print line
+  }
+  END { if (!found || !complete) exit 1 }
+' "$output_file" > "$svg_file"; then
+  printf 'Failed to extract a complete SVG element from PHP output; leaving %s unchanged.\n' "$chart_file" >&2
+  exit 1
+fi
+log_step 'SVG 提取完成'
 
-# 仅在已有 chart.html 时备份。先复制到临时文件，再重命名为带时间戳的备份，
+# 仅在已有 chart.svg 时备份。先复制到临时文件，再重命名为带时间戳的备份，
 # 避免复制中断时留下看似有效的备份文件。
 if [[ -f "$chart_file" ]]; then
   log_step "备份现有文件：${chart_file}"
   backup_temp="$(mktemp "${script_dir}/.chart-backup.XXXXXX")"
   cp -p -- "$chart_file" "$backup_temp"
-  backup_file="${script_dir}/chart.html.backup-$(date '+%Y%m%d-%H%M%S')-${backup_temp##*.}.bak"
+  backup_file="${script_dir}/chart.svg.backup-$(date '+%Y%m%d-%H%M%S')-${backup_temp##*.}.bak"
   mv -- "$backup_temp" "$backup_file"
   backup_temp=''
   log_step "原文件备份完成：${backup_file}"
 else
-  log_step '未发现现有 chart.html，跳过备份'
+  log_step '未发现现有 chart.svg，跳过备份'
 fi
 
 # 新文件已经完整生成且旧文件（若存在）已备份后，才覆盖正式输出。
 log_step "覆盖目标文件：${chart_file}"
-mv -f -- "$html_file" "$chart_file"
-log_step 'chart.html 覆盖完成'
+mv -f -- "$svg_file" "$chart_file"
+log_step 'chart.svg 覆盖完成'
 
 # 只清理由本脚本命名的备份；保留最近 7 天（10080 分钟）内的文件。
 log_step '清理超过 7 天的旧备份'
 find "$script_dir" -maxdepth 1 -type f \
-  -name 'chart.html.backup-*.bak' -mmin +10080 -delete
+  -name 'chart.svg.backup-*.bak' -mmin +10080 -delete
 
 # 在项目目录中暂存全部变更；仅当确有待提交内容时创建日期提交。
 commit_timestamp="$(date '+%Y-%m-%d %H:%M')"
