@@ -11,7 +11,7 @@ if ! mkdir -p -- "$error_dir"; then
 fi
 
 # 将本次执行的所有标准错误同时写入当日日志并保留在终端。
-error_log="${error_dir}/error.log-$(date '+%Y-%m-%d')"
+error_log="${error_dir}/error-$(date '+%Y-%m-%d').log"
 exec 3>&2
 exec 2> >(tee -a -- "$error_log" >&3)
 log_writer_pid=$!
