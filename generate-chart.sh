@@ -181,15 +181,15 @@ find "$script_dir" -maxdepth 1 -type f \
   -name 'chart.html.backup-*.bak' -mmin +10080 -delete
 
 # 在项目目录中暂存全部变更；仅当确有待提交内容时创建日期提交。
-commit_date="$(date '+%Y-%m-%d')"
+commit_timestamp="$(date '+%Y-%m-%d %H:%M')"
 log_step "在项目目录执行 git add .：${script_dir}"
 git -C "$script_dir" add .
 
 if git -C "$script_dir" diff --cached --quiet; then
   log_step '没有待提交变更，跳过 git commit'
 else
-  log_step "执行 git commit -m \"${commit_date}\""
-  git -C "$script_dir" commit -m "$commit_date"
+  log_step "执行 git commit -m \"${commit_timestamp}\""
+  git -C "$script_dir" commit -m "$commit_timestamp"
 fi
 
 # 推送当前分支及其配置的上游；失败时由错误处理记录并返回非零状态。
