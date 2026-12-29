@@ -33,7 +33,7 @@ MEDIAWIKI_DIR=/path/to/mediawiki ./generate-chart.sh
 
 ## 生成和备份行为
 
-脚本在 MediaWiki 根目录执行 `php maintenance/run.php eval.php`，通过标准输入提交 PHP 代码，解析 `{{#contribheatmap: user=kangkk | year=2026 }}`，并将返回的 HTML 片段放入包含 `DOCTYPE`、`html`、`head` 和 `body` 的基础 HTML 文档中。
+脚本在 MediaWiki 根目录执行 `php maintenance/run.php eval.php`，以单行 here-string 通过标准输入提交 PHP 代码（与已验证可用的命令保持一致），解析 `{{#contribheatmap: user=kangkk | year=2026 }}`，并将返回的 HTML 片段放入包含 `DOCTYPE`、`html`、`head` 和 `body` 的基础 HTML 文档中。
 
 PHP 命令成功后，脚本才会更新 `chart.html`：
 

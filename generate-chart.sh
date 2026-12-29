@@ -109,27 +109,15 @@ html_file="$(mktemp "${script_dir}/.chart.html.XXXXXX")"
 log_step "PHP 输出临时文件：${output_file}"
 log_step "HTML 临时文件：${html_file}"
 
-# MediaWiki 的 eval.php 从标准输入读取 PHP 代码，因此在 MediaWiki 根目录运行并通过 heredoc 传入代码。
+# MediaWiki 的 eval.php 从标准输入读取 PHP 代码。保持已验证可用的单行 here-string，
+# 使 use 声明与后续调用在同一段输入中执行。
 # 若 PHP 命令失败，不改动现有 chart.html，也不创建其备份。
 if (
   log_step "准备进入 MediaWiki 目录：${mediawiki_dir}"
   cd -- "$mediawiki_dir"
   log_step "已进入目录：$(pwd)"
   log_step '执行 MediaWiki PHP 解析命令'
-  php maintenance/run.php eval.php <<'PHP'
-use MediaWiki\MediaWikiServices;
-use MediaWiki\Title\Title;
-use MediaWiki\Parser\ParserOptions;
-
-echo MediaWikiServices::getInstance()
-    ->getParser()
-    ->parse(
-        "{{#contribheatmap: user=kangkk | year=2026 }}",
-        Title::newMainPage(),
-        ParserOptions::newFromAnon()
-    )
-    ->getContentHolderText();
-PHP
+  php maintenance/run.php eval.php <<< 'use MediaWiki\MediaWikiServices; use MediaWiki\Title\Title; use MediaWiki\Parser\ParserOptions; echo MediaWikiServices::getInstance()->getParser()->parse("{{#contribheatmap: user=kangkk | year=2026 }}", Title::newMainPage(), ParserOptions::newFromAnon())->getContentHolderText();'
 ) > "$output_file"; then
   :
 else
